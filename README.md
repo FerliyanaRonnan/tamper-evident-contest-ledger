@@ -1,102 +1,155 @@
-# Buku Besar Anti-Curang untuk Kompetisi Data Science
-UAS Keamanan dan Integritas Data, Semester Gasal 2026/2027
+# Tamper-Evident Coop Ledger
 
-Sistem log-audit kriptografi untuk panitia kompetisi data science. Panitia dituduh curang itu masalah nyata: skor diubah, submission pesaing "hilang", kunci jawaban diganti belakangan. Log ini membuat semua itu **terdeteksi dan bisa dibuktikan ke pihak ketiga**.
+Log-audit kriptografi untuk koperasi mahasiswa: setiap transaksi simpan-pinjam tercatat dalam log yang **ketahuan jika diubah, dihapus, disisipkan, ditukar urutannya, atau dipotong**, dan dapat diperiksa auditor eksternal hanya dengan *public key*.
 
-```bash
-pip install cryptography argon2-cffi matplotlib
-python auditlog.py all            # selftest + demo + 9 serangan + ratchet + benchmark -> ./out
-python auditlog.py all --quick    # versi cepat (~5 dtk)
-python auditlog.py verify out/ledger_full.jsonl --pub <public key bendahara>
+Proyek UAS **Keamanan dan Integritas Data**, Semester Gasal 2026/2027, Universitas Negeri Surabaya (UNESA).
+
+**Nama:** Ferliyana Ronnan, Farid Rafiqi, Rafli Akbar Maulana
+
+---
+
+## Ringkasan
+
+Koperasi mencatat transaksi `SIMPAN`, `TARIK`, `PINJAM`, dan `ANGSUR` dalam file log. Di akhir bulan, auditor eksternal harus yakin log tidak diubah setelah dicatat dan benar-benar diterbitkan bendahara resmi.
+
+Kami membangun sistemnya, **menyerang sistem sendiri dengan 9 skenario**, lalu mengukur hasilnya.
+
+| Lapis | Primitif | Yang dijaga | Asal |
+|---|---|---|---|
+| L1 | Hash chain SHA-256 | Integritas dan urutan | Spek panduan |
+| L2 | HMAC-SHA256 per entri | Autentikasi antar pemegang kunci | Spek panduan |
+| L3 | Merkle tree (RFC 6962/9162) | Bukti per baris, lokalisasi | Spek panduan |
+| L4 | Tanda tangan Ed25519 per checkpoint | Autentikasi publik, nirsangkal | Spek panduan |
+| L5 | Key ratchet HMAC | Kunci bocor tidak bisa memalsukan masa lalu | Tambahan |
+| L6 | Consistency proof Merkle | Log baru terbukti perpanjangan log lama | Tambahan |
+| L7 | Witness co-signing (2 dari 3 pengurus) | Sejarah tidak bisa ditulis ulang diam-diam | Tambahan |
+
+## Struktur Repositori
+
+```
+tamper-evident-coop-ledger/
+├── auditlog_koperasi.ipynb   # seluruh kode + dokumentasi, jalankan dari atas ke bawah
+├── requirements.txt
+├── out/                      # hasil run: log, public key, matriks, grafik, benchmark
+├── report/                   # laporan evaluasi keamanan (PDF)
+└── README.md
 ```
 
-## 1. Apa yang beda dari solusi umum
-Solusi umum: hash chain + HMAC + satu root Merkle yang ditandatangani, lalu 7 serangan lulus semua. Kami lulus 7 itu, lalu **menyerang batas rancangan sendiri**:
+## Cara Menjalankan
 
-| Lubang yang kami temukan pada rancangan standar | Penutup (tambahan kami) | Bukti di matriks |
+**Google Colab (disarankan):** unggah `auditlog_koperasi.ipynb`, lalu `Runtime > Run all`. Jika `argon2-cffi` belum ada, jalankan `!pip install -q cryptography argon2-cffi` di sel pertama.
+
+**Lokal (Python 3.10+):**
+```bash
+git clone https://github.com/<username>/tamper-evident-coop-ledger.git
+cd tamper-evident-coop-ledger
+pip install -r requirements.txt
+jupyter notebook auditlog_koperasi.ipynb
+```
+
+Seluruh hasil tersimpan di folder `out/`. Satu kali run penuh memakan waktu sekitar satu menit (benchmark 100.000 entri adalah bagian terlama).
+
+Parameter yang bisa diubah di notebook:
+
+| Parameter | Default | Keterangan |
 |---|---|---|
-| Satu kunci HMAC bocor = **seluruh** riwayat bisa dipalsukan | **Key ratchet**: K(e+1)=SHA256(K(e)), kunci lama dihapus | Eksperimen ratchet: 100% -> 0% entri bisa dipalsukan |
-| Pemegang private key + kunci HMAC bisa menulis ulang sejarah dan menandatangani ulang, **lolos** dari spek dasar | **Witness co-signing 2-dari-3** + **consistency proof** (RFC 6962/9162) | Serangan 8: varian C lolos, D/E tertangkap |
-| Buang ekor log **beserta checkpoint penutupnya** menghasilkan prefiks yang valid | Witness menyimpan "head" terakhir; verifikator membandingkan | Serangan 9: C lolos, D/E tertangkap |
-| Panitia bisa mengganti kunci jawaban setelah lomba | **Commit-reveal**: hash(salt + hash(labels)) dicatat di baris 0 | `demo` |
+| `N` | 2500 | Jumlah entri log uji (minimal 1.000 sesuai panduan) |
+| `BATCH` | 1000 | Ukuran batch per checkpoint |
+| `TRIALS` | 10 | Percobaan acak per sel matriks. Pakai 50-100 untuk angka akhir |
 
-Keputusan desain yang perlu bisa kalian bela:
-- Daun Merkle = `H(0x00 || hash_entri || tag_hmac)`. Jadi tanda tangan root juga mengikat tag HMAC.
-- Checkpoint tiap 1.000 entri **dan** satu checkpoint penutup di akhir bulan. Root-nya kumulatif (bukan pohon terpisah per batch) supaya consistency proof mungkin. Kalau dosen membaca "per batch" secara harfiah, jelaskan bahwa tiap batch adalah subpohon dari pohon kumulatif dan checkpoint-nya ditandatangani per batch.
-- Domain separation (`E1|`, `CP1|`, `WIT1|`, `0x00/0x01`) supaya satu tanda tangan/hash tidak bisa dipakai ulang di konteks lain.
+## Isi Notebook
 
-## 2. Pemetaan ke spesifikasi panduan (centang sebelum kumpul)
-| Spesifikasi | Lokasi di `auditlog.py` |
+| Cell | Isi |
 |---|---|
-| Modul pencatat: timestamp, id, data, prev_hash, hmac | `Treasurer.append` |
-| Merkle per batch + root ditandatangani bersama jumlah entri dan waktu | `Treasurer._checkpoint` (field `size`, `ts`, `root`, `sig`) |
-| Verifikator hanya pegang public key; keluaran valid/tidak + nomor baris | `verify(..., checks={"chain","sig"})`, CLI `verify` |
-| Data sintetis >= 1.000 baris, skrip sendiri | `make_events` (default 2.500 baris) |
-| Serangan 1-7 | `atk1`..`atk7`, matriks di `out/matriks_serangan.md` |
-| Q1 kenapa hash chain kalah di serangan 5 | baris 5 kolom A vs B/C |
-| Q2 siapa bisa verifikasi HMAC vs tanda tangan | kolom B (butuh kunci rahasia) vs C (cukup public key) |
-| Q3 simpan/rotasi/cabut kunci | `protect_bytes` (Argon2id + ChaCha20-Poly1305), `rotation_record`, `revocation_record`, `KeyDirectory`, `keys_demo`; ratchet HMAC di `Treasurer._checkpoint`. Anggota 3 menuliskan kebijakannya di laporan |
+| 0-1 | Setup dan primitif (hash, serialisasi kanonik, ratchet) |
+| 2 | Merkle tree: akar, bukti inklusi, bukti konsistensi |
+| 3 | Bendahara, checkpoint, saksi, data sintetis |
+| 4 | Verifikator (hanya butuh public key) |
+| 5-6 | Penyerang 9 skenario dan fungsi eksperimen |
+| 7 | Manajemen kunci: simpan, rotasi, cabut |
+| 8-11 | Demo: alur normal, bukti per baris, penolakan saksi, kunci |
+| 12-14 | Hasil: matriks serangan, eksperimen ratchet, benchmark |
+| 15-16 | Auditor eksternal memverifikasi file asli dan file yang dirusak |
+| 17 | Jawaban pertanyaan analisis, batasan, ringkasan |
 
-## 3. Pembagian tugas (3 orang)
+## Hasil Utama
 
-| | Porsi | Peran |
+### Matriks Serangan (9 skenario x 5 varian)
+
+Varian: **A** hash chain saja, **B** + HMAC, **C** spek dasar (+ Merkle + Ed25519, auditor eksternal), **D** C + saksi, **E** D + HMAC ratchet.
+
+| # | Serangan | A | B | C | D | E |
+|---|---|---|---|---|---|---|
+| 1 | Ubah nominal satu transaksi | baris | baris | baris | baris | baris |
+| 2 | Hapus satu baris | baris | baris | baris | baris | baris |
+| 3 | Sisipkan transaksi palsu | baris | baris | baris | baris | baris |
+| 4 | Tukar urutan dua baris | baris | baris | baris | baris | baris |
+| 5 | Ubah + hitung ulang hash chain | **lolos** | baris | batch | batch | baris |
+| 6 | Kunci HMAC bocor | **lolos** | **lolos** | batch | batch | baris |
+| 7 | Potong entri terakhir | **lolos** | **lolos** | batch | batch | batch |
+| 8 | **[+]** Tulis ulang sejarah + tanda tangan ulang | **lolos** | **lolos** | **lolos** | batch | baris |
+| 9 | **[+]** Rollback (buang ekor + checkpoint) | **lolos** | **lolos** | **lolos** | batch | batch |
+
+`baris` = lokasi sampai nomor baris, `batch` = hanya rentang batch, **lolos** = tidak terdeteksi. **[+]** = skenario tambahan di luar panduan.
+
+Dua temuan terpenting: hash chain saja kalah di skenario 5, dan **spek dasar kalah di skenario 8 dan 9** (hanya lapis saksi yang menangkapnya).
+
+### Eksperimen Ratchet
+
+Persentase entri yang bisa dipalsukan penyerang yang kunci HMAC-nya bocor di epoch tertentu (2.500 entri):
+
+| Epoch kunci bocor | Tanpa ratchet | Dengan ratchet |
 |---|---|---|
-| **Anggota 1 (ketua)** | ~55-60% | Arsitek kriptografi dan integrator |
-| **Anggota 2** | ~20% | Penguji serangan dan eksperimen |
-| **Anggota 3** | ~20% | Laporan, kebijakan kunci, demo |
+| 0 | 100% | 100% |
+| 1 | 100% | 60% |
+| 2 | 100% | 20% |
+| 3 (kunci berjalan) | 100% | **0%** |
 
-### Anggota 1: bagian tersulit
-- Inti kripto: Merkle RFC 6962 (inklusi + konsistensi), `Frontier`, ratchet, witness, `verify()`.
-- Serangan 5, 6, 8, 9 (yang butuh `rebuild`) dan eksperimen ratchet.
-- Review semua PR anggota lain, rilis akhir, merge ke `main`.
-- Menjawab pertanyaan teknis dosen saat demo (bagian 3-6 skrip demo).
-- Deliverable tertulis: Bab "Desain dan Analisis Keamanan" laporan (threat model teknis + argumen kenapa tiap lapis perlu).
+### Bukti Logaritmik
 
-### Anggota 2: eksperimen dan kualitas
-- Menjalankan ulang semua dan **mencoba menjebol**: tambah minimal 3 serangan baru (mis. mengubah field `ep`, memakai ulang tanda tangan checkpoint lama, hapus checkpoint tengah) dan masukkan ke `ATTACKS`.
-- Tulis `tests/test_auditlog.py` (pytest): tiap serangan terdeteksi, log asli valid, Merkle properti.
-- Perbesar eksperimen: `--trials 100`, variasi `batch` (250/500/1000/2000) dan ukur trade-off jendela ekor tak tersegel vs overhead.
-- Rapikan grafik laporan (ratchet.png, kurva benchmark), GitHub Actions untuk `selftest`.
-- Deliverable tertulis: Bab "Evaluasi Kuantitatif".
+Satu baris dari log 2.500 entri dibuktikan ada di checkpoint hanya dengan **11 hash (352 byte)**, tanpa mengunduh log.
 
-### Anggota 3: laporan dan demo
-- Threat model: aset, aktor (anggota panitia nakal, peretas server, panitia + saksi berkolusi), kemampuan, batas kepercayaan.
-- Jawab Q1-Q3 di laporan. Untuk Q3 tulis kebijakannya berdasarkan modul manajemen kunci yang sudah ada (`python auditlog.py keys`): penyimpanan terenkripsi Argon2id, rotasi terencana ditandatangani kunci lama, pencabutan darurat ditandatangani kunci root offline. Tambahkan prosedur operasional (siapa memegang kunci root, di mana disimpan, siapa boleh memicu pencabutan) dan analisis risikonya.
-- Susun laporan <= 15 halaman, README, slide, dan latih demo 10 menit.
-- Deliverable tertulis: Bab Pendahuluan, Threat Model, Kebijakan Kunci, Kesimpulan dan Batasan.
+## Pemetaan ke Spesifikasi Panduan
 
-Catatan bobot: kontribusi terlihat dari commit di GitHub. Pastikan tiap orang commit bagiannya sendiri dengan pesan commit jelas, karena itu yang biasanya dilihat saat penilaian kelompok.
+| Spesifikasi | Lokasi |
+|---|---|
+| Modul pencatat: timestamp, id, data, prev_hash, hmac | `Treasurer.append` (Cell 3) |
+| Merkle per batch, root ditandatangani bersama jumlah entri dan waktu | `Treasurer._checkpoint` (Cell 3) |
+| Verifikator hanya memegang public key, keluaran valid/tidak valid + nomor baris | `verify` (Cell 4), demo di Cell 15-16 |
+| Data sintetis minimal 1.000 baris dari skrip sendiri | `make_events`: 2.500 transaksi (Cell 3) |
+| Serangan 1-7 | `atk1`-`atk7` (Cell 5), hasil di Cell 12 |
+| Pertanyaan 1: hash chain kalah di skenario 5 | Cell 17 |
+| Pertanyaan 2: siapa bisa verifikasi HMAC vs tanda tangan | Cell 17 |
+| Pertanyaan 3: simpan, rotasi, cabut kunci | Cell 7 dan Cell 17 |
 
-## 4. Kerangka laporan (15 halaman)
-1. Pendahuluan dan studi kasus (1 hlm)
-2. Threat model dan 9 skenario (2 hlm)
-3. Desain: lapisan L1-L7, kenapa tiap lapis ada (3 hlm)
-4. Implementasi dan keputusan desain (2 hlm)
-5. Evaluasi kuantitatif: matriks 9x5, ratchet, benchmark (3 hlm)
-6. Jawaban Q1-Q3 (2 hlm)
-7. Batasan dan rekomendasi mitigasi (1 hlm)
-8. Kesimpulan, referensi (1 hlm)
+## Keputusan Desain
 
-## 5. Skrip demo 10 menit
-1. (1 mnt) Cerita: "panitia dituduh curang". Tunjukkan `ledger_full.jsonl`.
-2. (1 mnt) `python auditlog.py demo`: log valid; auditor eksternal hanya pakai public key.
-3. (2 mnt) Serangan 1-4 pada hash chain: lokasi baris tepat.
-4. (2 mnt) Serangan 5: kolom A lolos, B/C tertangkap. "Hash saja tidak cukup."
-5. (2 mnt) Serangan 6 dan 8: tanda tangan menolong, lalu tanda tangan pun bisa dicuri. Tunjukkan saksi MENOLAK.
-6. (1 mnt) Ratchet: 100% -> 0%. Bukti per-baris 352 byte vs unduh 2.000 baris.
-7. (1 mnt) Batasan dan penutup.
+- **Daun Merkle = `H(0x00 || hash_entri || tag_hmac)`**: tanda tangan pada akar ikut mengikat tag HMAC.
+- **Akar kumulatif** dengan checkpoint tiap 1.000 entri dan satu checkpoint penutup saat tutup buku, agar bukti konsistensi antar-checkpoint dimungkinkan dan ekor log ikut tersegel.
+- **Domain separation** (`E1|`, `CP1|`, `WIT1|`, `0x00`/`0x01`) agar hash dan tanda tangan tidak bisa dipakai ulang di konteks lain.
+- **Pencabutan kunci ditandatangani kunci root offline**, karena penyerang yang memegang kunci bocor bisa memalsukan catatan rotasi.
 
-## 6. Batasan yang jujur (taruh di laporan)
-- **Ekor tak tersegel**: entri sejak checkpoint terakhir belum dilindungi tanda tangan; jendela maksimal `batch-1` entri. Mitigasi: checkpoint juga berbasis waktu, batch lebih kecil.
-- **Saksi harus benar-benar independen.** Jika 2 dari 3 saksi berkolusi dengan bendahara, serangan 8 lolos. Ini asumsi kepercayaan, bukan bug kode.
-- Penghapusan kunci di Python (`bytearray` di-nol-kan) tidak dijamin menghapus semua salinan memori. Produksi: HSM atau enclave.
-- Verifikator mengandaikan `heads` saksi diambil lewat kanal terautentikasi.
-- Garis waktu/timestamp berasal dari pencatat sendiri; tidak ada sumber waktu tepercaya (bisa ditambah RFC 3161).
-- Data uji sintetis; angka benchmark bergantung mesin.
+## Batasan
 
-## 7. Referensi (verifikasi sendiri sebelum dikutip)
-- RFC 6962 (Certificate Transparency) dan RFC 9162 (CT v2): Merkle tree, inclusion dan consistency proof.
-- Schneier dan Kelsey, "Cryptographic Support for Secure Logs on Untrusted Machines" (USENIX Security, 1998): hash chain dengan kunci berevolusi.
-- Crosby dan Wallach, "Efficient Data Structures for Tamper-Evident Logging" (USENIX Security, 2009).
-- Syta dkk., "Keeping Authorities Honest or Bust with Decentralized Witness Cosigning" (IEEE S&P, 2016).
-- RFC 8032: Ed25519.
+- Entri sejak checkpoint terakhir belum dilindungi tanda tangan (maksimal `BATCH - 1` entri). Mitigasi: checkpoint berbasis waktu dan batch lebih kecil.
+- Skenario 8 lolos jika 2 dari 3 saksi berkolusi dengan bendahara. Ini asumsi kepercayaan, bukan kelemahan kode.
+- Penghapusan kunci di Python tidak menjamin semua salinan memori terhapus. Produksi memerlukan HSM atau enclave.
+- Kunci pada simulasi dibangkitkan dari seed agar hasil reprodusibel. **Jangan dipakai di produksi.**
+- Waktu berasal dari pencatat sendiri, tanpa sumber waktu tepercaya.
+- Kerahasiaan isi log tidak dicakup. Sistem ini menjaga integritas dan autentikasi.
+
+## Anggota dan Kontribusi
+
+| Anggota | Peran | Kontribusi |
+|---|---|---|
+| [Nama Anggota 1] | Arsitek kriptografi dan integrator | Merkle dan bukti konsistensi, ratchet, saksi, verifikator, skenario 5/6/8/9, bab desain di laporan |
+| [Nama Anggota 2] | Penguji serangan dan eksperimen | Skenario 1-4/7, uji, perluasan eksperimen, bab evaluasi di laporan |
+| [Nama Anggota 3] | Laporan dan demo | Threat model, kebijakan kunci, laporan, slide, demo |
+
+## Referensi
+
+- RFC 6962 (Certificate Transparency) dan RFC 9162 (Certificate Transparency v2)
+- RFC 8032, Edwards-Curve Digital Signature Algorithm (Ed25519)
+- B. Schneier dan J. Kelsey, *Cryptographic Support for Secure Logs on Untrusted Machines*, USENIX Security, 1998
+- S. Crosby dan D. Wallach, *Efficient Data Structures for Tamper-Evident Logging*, USENIX Security, 2009
+- E. Syta dkk., *Keeping Authorities "Honest or Bust" with Decentralized Witness Cosigning*, IEEE S&P, 2016
