@@ -4,7 +4,7 @@ Log-audit kriptografi untuk koperasi mahasiswa: setiap transaksi simpan-pinjam t
 
 Proyek UAS **Keamanan dan Integritas Data**, Semester Gasal 2026/2027, Universitas Negeri Surabaya (UNESA).
 
-**Nama:** Ferliyana Ronnan, Farid Rafiqi, Rafli Akbar Maulana
+**Nama:** Ferliyana Ronnan, Farid Aufa Rafiqi, Rafli Akbar Maulana
 
 ---
 
@@ -55,7 +55,7 @@ Parameter yang bisa diubah di notebook:
 |---|---|---|
 | `N` | 2500 | Jumlah entri log uji (minimal 1.000 sesuai panduan) |
 | `BATCH` | 1000 | Ukuran batch per checkpoint |
-| `TRIALS` | 10 | Percobaan acak per sel matriks. Pakai 50-100 untuk angka akhir |
+| `TRIALS` | 100 | Percobaan acak per sel matriks (skenario 7 dan 9 deterministik, jadi 1) |
 
 ## Isi Notebook
 
