@@ -142,9 +142,9 @@ Satu baris dari log 2.500 entri dibuktikan ada di checkpoint hanya dengan **11 h
 
 | Anggota | Peran | Kontribusi |
 |---|---|---|
-| [Nama Anggota 1] | Arsitek kriptografi dan integrator | Merkle dan bukti konsistensi, ratchet, saksi, verifikator, skenario 5/6/8/9, bab desain di laporan |
-| [Nama Anggota 2] | Penguji serangan dan eksperimen | Skenario 1-4/7, uji, perluasan eksperimen, bab evaluasi di laporan |
-| [Nama Anggota 3] | Laporan dan demo | Threat model, kebijakan kunci, laporan, slide, demo |
+| Farid Aufa Rafiqi | Arsitek kriptografi dan integrator | Merkle dan bukti konsistensi, ratchet, saksi, verifikator, skenario 5/6/8/9, bab desain di laporan |
+| Ferliyana Ronnan | Penguji serangan dan eksperimen | Skenario 1-4/7, uji, perluasan eksperimen, bab evaluasi di laporan |
+| Rafli Akbar Maulana | Laporan dan demo | Threat model, kebijakan kunci, laporan, slide, demo |
 
 ## Referensi
 
